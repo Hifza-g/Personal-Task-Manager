@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Task Manager + Calendar Grid</title>
+<style>
+body { font-family: Arial; background: #ffe6f0; margin:0; padding:0; }
+h1 { text-align:center; color:#d63384; }
+.container { max-width:950px; margin:auto; padding:20px; }
+.box { background:white; padding:20px; border-radius:10px; box-shadow:0 0 10px #ccc; margin-bottom:20px; }
+input[type="text"], input[type="date"], input[type="month"] { padding:8px; width:70%; border:1px solid #ccc; border-radius:5px; }
+button { padding:8px 15px; margin-left:5px; border:none; border-radius:5px; cursor:pointer; background:#d63384; color:white; font-weight:bold; }
+button:hover { background:#a71d59; }
+table { width:100%; border-collapse:collapse; margin-top:10px; }
+th, td { padding:10px; border:1px solid #ddd; text-align:left; }
+th { background:#f8cce0; color:#d63384; }
+.done { text-decoration: line-through; color: gray; }
+.calendar-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; margin-top:10px; }
+.day-cell { min-height:80px; border:1px solid #ccc; padding:5px; border-radius:5px; background:#fff; position:relative; }
+.day-number { font-weight:bold; position:absolute; top:5px; right:5px; }
+.task-item { font-size:0.9em; margin-top:18px; padding:2px 4px; border-radius:3px; display:block; color:white; }
+.task-done { background:green; }
+.task-notdone { background:red; }
+.nav-buttons { margin-bottom:10px; }
+</style>
+</head>
+
+<body>
+<h1>Task Manager + Calendar Grid</h1>
+<div class="container">
+
+<!-- TASK MANAGER -->
+<div class="box">
+<h2>Tasks</h2>
+<input type="text" id="taskInput" placeholder="Enter task e.g. kal meeting 3 bajay / next monday 9am">
+<input type="text" id="taskTime" placeholder="YYYY-MM-DD HH:MM (optional)">
+<button onclick="addTask()">Add Task</button>
+
+<table id="taskTable">
+<thead>
+<tr><th>#</th><th>Task</th><th>Time</th><th>Status</th><th>Actions</th></tr>
+</thead>
+<tbody></tbody>
+</table>
+</div>
+
+<!-- CALENDAR -->
+<div class="box">
+<h2>Calendar Grid</h2>
+<div class="nav-buttons">
+<button onclick="prevMonth()">◀ Previous</button>
+<input type="month" id="calendarMonthInput">
+<button onclick="nextMonth()">Next ▶</button>
+<button onclick="showCalendarGrid()">Show Month</button>
+</div>
+<div id="calendarGrid" class="calendar-grid"></div>
+</div>
+
+</div>
+
+<script>
+const apiBase = "http://127.0.0.1:8000";
+
+// ---------------- TASK MANAGER ----------------
+async function loadTasks() {
+    const res = await fetch(`${apiBase}/tasks`);
+    const data = await res.json();
+    const tbody = document.querySelector("#taskTable tbody");
+    tbody.innerHTML = "";
+    data.tasks.forEach((t, i) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td>${i+1}</td>
+            <td class="${t.done?'done':''}">${t.name}</td>
+            <td>${t.time||""}</td>
+            <td>${t.done?"✔ Done":"❌ Not done"}</td>
+            <td>
+                <button onclick='markDone("${t.name}")'>Done</button>
+                <button onclick='deleteTask("${t.name}")'>Remove</button>
+            </td>`;
+        tbody.appendChild(tr);
+    });
+}
+
+async function addTask() {
+    const task = document.getElementById("taskInput").value.trim();
+    const manualTime = document.getElementById("taskTime").value.trim();
+    if(!task) return;
+
+    const time = manualTime || taskTimeFromText(task);
+
+    await fetch(`${apiBase}/add`, {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({task, time})
+    });
+    document.getElementById("taskInput").value="";
+    document.getElementById("taskTime").value="";
+    loadTasks();
+}
+
+// Updated JS parser to match backend logic
+function taskTimeFromText(text){
+    text = text.toLowerCase();
+    const today = new Date();
+    let year = today.getFullYear();
+    let month = today.getMonth()+1;
+    let day = today.getDate();
+    let hour=0,minute=0;
+
+    if(text.includes("next year")) year+=1;
+
+    if(text.includes("yesterday")) { const d=new Date(today); d.setDate(d.getDate()-1); return formatDate(d);}
+    if(text.includes("today")||text.includes("aaj")) return formatDate(today);
+    if(text.includes("tomorrow")||text.includes("kal")) { const d=new Date(today); d.setDate(d.getDate()+1); return formatDate(d);}
+    if(text.includes("parson")||text.includes("day after tomorrow")) { const d=new Date(today); d.setDate(d.getDate()+2); return formatDate(d);}
+
+    const monthMap={"first":1,"second":2,"third":3,"fourth":4,"fifth":5,"sixth":6,"seventh":7,"eighth":8,"ninth":9,"tenth":10,"eleventh":11,"twelfth":12};
+    const m=text.match(/(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth) month/);
+    if(m) month = monthMap[m[1]];
+
+    const days=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
+    let weekday=null;
+    for(let i=0;i<days.length;i++){
+        if(text.includes("next "+days[i])) { weekday=i; break;}
+        else if(text.includes(days[i])) { weekday=i; break;}
+    }
+
+    if(weekday!==null){
+        if(m){ // nth weekday in month
+            let nth=1;
+            const nthMatch = text.match(/(first|second|third|fourth|fifth|sixth) +\w+/);
+            if(nthMatch){ const nthMap={"first":1,"second":2,"third":3,"fourth":4,"fifth":5,"sixth":6}; nth=nthMap[nthMatch[1]];}
+            const firstDay = new Date(year,month-1,1);
+            const diff=(weekday-firstDay.getDay()+7)%7;
+            day=1+diff+(nth-1)*7;
+            const lastDay = new Date(year,month,0).getDate();
+            if(day>lastDay) day=lastDay;
+        } else { // next occurrence from today
+            const d=new Date(year,month-1,day);
+            let diff=(weekday-d.getDay()+7)%7; if(diff===0) diff=7;
+            day+=diff;
+        }
+    }
+
+    // Time
+    const t=text.match(/(\d{1,2})([:\.](\d{2}))?\s?(am|pm|bajay|baje)?/);
+    if(t){ hour=parseInt(t[1]); minute=t[3]?parseInt(t[3]):0; if(t[4]=="pm" && hour<12) hour+=12;}
+    if(text.includes("subha")) hour=9;
+    if(text.includes("shaam")) hour=18;
+    if(text.includes("raat")) hour=21;
+
+    const finalDate=new Date(year,month-1,day,hour,minute);
+    return formatDate(finalDate);
+
+    function formatDate(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;}
+}
+
+async function deleteTask(task) {
+    await fetch(`${apiBase}/delete`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({task})});
+    loadTasks();
+}
+
+async function markDone(task) {
+    await fetch(`${apiBase}/done`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({task})});
+    loadTasks();
+}
+
+loadTasks();
+
+// ---------------- CALENDAR ----------------
+let currentYear,currentMonth;
+
+function getDaysInMonth(y,m){return new Date(y,m,0).getDate();}
+async function showCalendarGrid(){
+    const monthVal=document.getElementById("calendarMonthInput").value;
+    if(!monthVal) return alert("Select month first!");
+    const [y,m]=monthVal.split("-");
+    currentYear=parseInt(y); currentMonth=parseInt(m);
+    const daysInMonth=getDaysInMonth(currentYear,currentMonth);
+    const grid=document.getElementById("calendarGrid"); grid.innerHTML="";
+    const res=await fetch(`${apiBase}/tasks`); const data=await res.json();
+    for(let day=1; day<=daysInMonth; day++){
+        const dayCell=document.createElement("div"); dayCell.className="day-cell";
+        dayCell.innerHTML=`<div class="day-number">${day}</div>`;
+        const dayStr=`${currentYear}-${String(currentMonth).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+        data.tasks.forEach(t=>{
+            if(t.time && t.time.startsWith(dayStr)){
+                const s=document.createElement("span");
+                s.className="task-item "+(t.done?"task-done":"task-notdone"); s.innerText=t.name;
+                dayCell.appendChild(s);
+            }
+        });
+        grid.appendChild(dayCell);
+    }
+}
+
+function prevMonth(){currentMonth--; if(currentMonth<1){currentMonth=12; currentYear--;} document.getElementById("calendarMonthInput").value=`${currentYear}-${String(currentMonth).padStart(2,'0')}`; showCalendarGrid();}
+function nextMonth(){currentMonth++; if(currentMonth>12){currentMonth=1; currentYear++;} document.getElementById("calendarMonthInput").value=`${currentYear}-${String(currentMonth).padStart(2,'0')}`; showCalendarGrid();}
+</script>
+</body>
+</html>
